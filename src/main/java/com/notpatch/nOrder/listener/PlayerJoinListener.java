@@ -14,7 +14,11 @@ public class PlayerJoinListener implements Listener {
         // Performans için sadece isim değiştiyse güncelle
         String currentName = player.getName();
         if (currentName != null && !currentName.isEmpty()) {
-            NOrder.getInstance().getDatabaseManager().updatePlayerName(player.getUniqueId(), currentName);
+            NOrder main = NOrder.getInstance();
+            // Update memory too, otherwise the next save writes the old name back
+            main.getOrderManager().updatePlayerName(player.getUniqueId(), currentName);
+            main.getPlayerStatsManager().updatePlayerName(player.getUniqueId(), currentName);
+            main.getDatabaseManager().updatePlayerName(player.getUniqueId(), currentName);
         }
 
     }

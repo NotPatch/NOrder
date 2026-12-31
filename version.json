@@ -1,5 +1,5 @@
 {
-  "version": "1.4.1",
-  "message": "\n- Fixed dupe update ASAP",
+  "version": "1.5.0",
+  "message": "\n- Fixed critical economy and item exploits, please update as soon as possible.\n- Fixed orders and items being lost after a crash, restart or expiry.\n- Fixed MySQL, Folia and custom item issues.\n- Back up your database before updating.",
   "critical": true
 }

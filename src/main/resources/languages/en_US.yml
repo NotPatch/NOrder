@@ -85,3 +85,8 @@ admin-usage-info: "&7/orderadmin info <id> &8- &fView detailed information about
 admin-usage-delete: "&7/orderadmin delete <id> &8- &fDelete an order"
 admin-usage-player: "&7/orderadmin player <name> [limit] &8- &fView player's orders"
 
+# Economy and Custom Item Errors
+economy-unavailable: "&cThe economy is not available right now. Please try again later."
+economy-error: "&cThe payment failed, so nothing was changed. Please try again later."
+custom-item-unavailable: "&cThis custom item is not available right now. Please try again later."
+order-closed-uncollected: "&aOrder ID %id% has been closed and refunded. It stays visible to its owner until the delivered items are collected."

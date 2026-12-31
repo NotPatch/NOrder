@@ -17,6 +17,7 @@ import org.bukkit.inventory.meta.SkullMeta;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 
@@ -32,13 +33,18 @@ public class ItemStackHelper {
             boolean isCustom2 = NOrder.getInstance().getCustomItemManager().isCustomItem(item2);
 
             if (isCustom1 && isCustom2) {
-                return NOrder.getInstance().getCustomItemManager().isSameCustomItem(item1, item2);
+                return getDamage(item1) == getDamage(item2)
+                        && NOrder.getInstance().getCustomItemManager().isSameCustomItem(item1, item2);
             }
 
             if (isCustom1 != isCustom2) return false;
         }
 
         return bukkitSameItem(item1, item2);
+    }
+
+    private static int getDamage(ItemStack item) {
+        return item.getItemMeta() instanceof Damageable damageable ? damageable.getDamage() : 0;
     }
 
     private static boolean bukkitSameItem(ItemStack item1, ItemStack item2) {
@@ -54,15 +60,9 @@ public class ItemStackHelper {
             return false;
         }
 
-        if (item1 instanceof Damageable && item2 instanceof Damageable) {
-            Damageable dmg1 = (Damageable) item1.getItemMeta();
-            if (dmg1.getDamage() < item1.getType().getMaxDurability()) {
-                return false;
-            }
-            Damageable dmg2 = (Damageable) item2.getItemMeta();
-            if (dmg2.getDamage() < item2.getType().getMaxDurability()) {
-                return false;
-            }
+        // Worn gear would reach the buyer as a brand-new item
+        if (getDamage(item1) != getDamage(item2)) {
+            return false;
         }
 
         if (item1.getItemMeta() == null || item2.getItemMeta() == null) {
@@ -139,7 +139,7 @@ public class ItemStackHelper {
     }
 
     public static String formatMaterialName(Material material) {
-        String name = material.name().toLowerCase().replace("_", " ");
+        String name = material.name().toLowerCase(Locale.ROOT).replace("_", " ");
         String[] words = name.split(" ");
         StringBuilder result = new StringBuilder();
 
@@ -175,7 +175,7 @@ public class ItemStackHelper {
         String materialStr = section.getString("material", "STONE");
         Material material;
         try {
-            material = Material.valueOf(materialStr.toUpperCase());
+            material = Material.valueOf(materialStr.toUpperCase(Locale.ROOT));
         } catch (IllegalArgumentException e) {
             material = Material.STONE;
         }
@@ -188,7 +188,7 @@ public class ItemStackHelper {
         List<ItemFlag> itemFlags = new ArrayList<>();
         for (String flag : flags) {
             try {
-                String formattedFlag = flag.toUpperCase().replace("-", "_");
+                String formattedFlag = flag.toUpperCase(Locale.ROOT).replace("-", "_");
                 ItemFlag itemFlag = ItemFlag.valueOf(formattedFlag);
                 itemFlags.add(itemFlag);
             } catch (IllegalArgumentException ignored) {
@@ -329,7 +329,7 @@ public class ItemStackHelper {
             if (flags == null) return this;
             for (String flag : flags) {
                 try {
-                    String formattedFlag = flag.toUpperCase().replace("-", "_");
+                    String formattedFlag = flag.toUpperCase(Locale.ROOT).replace("-", "_");
                     ItemFlag itemFlag = ItemFlag.valueOf(formattedFlag);
                     this.itemFlags.add(itemFlag);
                 } catch (IllegalArgumentException ignored) {

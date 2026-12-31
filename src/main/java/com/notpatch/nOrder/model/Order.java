@@ -15,19 +15,48 @@ public class Order {
     private final String id;
     private final UUID playerId;
     @Deprecated
-    private final String playerName;
-    private final ItemStack item;
+    private volatile String playerName;
+    private volatile ItemStack item;
     private final String customItemId;
     private final int amount;
     private final double price;
-    private int delivered;
-    private int collected;
+    private volatile int delivered;
+    private volatile int collected;
     private final LocalDateTime createdAt;
     private final LocalDateTime expirationDate;
     private final boolean highlight;
-    private OrderStatus status;
+    private volatile OrderStatus status;
+
+    /**
+     * False when the creator was never charged (admin orders). Unpaid orders must never be refunded.
+     */
+    private volatile boolean paid = true;
+
+    /**
+     * False when a custom item could not be restored exactly and {@link #item} is only its base material.
+     */
+    private volatile boolean itemExact = true;
+
+    /**
+     * Base64 form of {@link #item} for the database, or null when the item is not exact.
+     */
+    private volatile String itemData;
 
     private volatile boolean processing = false;
+
+    public Order(String id, UUID playerId, String playerName, ItemStack item, String customItemId, int amount,
+                 double price, LocalDateTime createdAt, LocalDateTime expirationDate, boolean highlight) {
+        this.id = id;
+        this.playerId = playerId;
+        this.playerName = playerName;
+        this.item = item;
+        this.customItemId = customItemId;
+        this.amount = amount;
+        this.price = price;
+        this.createdAt = createdAt;
+        this.expirationDate = expirationDate;
+        this.highlight = highlight;
+    }
 
     public boolean isCustomItem() {
         return customItemId != null && !customItemId.isEmpty();

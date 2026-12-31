@@ -84,3 +84,8 @@ admin-usage-info: "&7/orderadmin info <id> &8- &fBir sipariş hakkında ayrınt�
 admin-usage-delete: "&7/orderadmin delete <id> &8- &fBir siparişi sil"
 admin-usage-player: "&7/orderadmin player <isim> [limit] &8- &fOyuncunun siparişlerini görüntüle"
 
+# Ekonomi ve Özel Eşya Hataları
+economy-unavailable: "&cEkonomi sistemi şu anda kullanılamıyor. Lütfen daha sonra tekrar deneyin."
+economy-error: "&cÖdeme başarısız oldu, hiçbir şey değiştirilmedi. Lütfen daha sonra tekrar deneyin."
+custom-item-unavailable: "&cBu özel eşya şu anda kullanılamıyor. Lütfen daha sonra tekrar deneyin."
+order-closed-uncollected: "&a%id% ID'li sipariş kapatıldı ve ücreti iade edildi. Teslim edilen eşyalar alınana kadar sahibine görünmeye devam eder."

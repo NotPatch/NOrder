@@ -2,14 +2,14 @@ package com.notpatch.nOrder.manager;
 
 import org.bukkit.entity.Player;
 
-import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
 
 public class ChatInputManager {
 
-    private final Map<UUID, Consumer<String>> awaitingInput = new HashMap<>();
+    private final Map<UUID, Consumer<String>> awaitingInput = new ConcurrentHashMap<>();
 
     public void setAwaitingInput(Player player, Consumer<String> callback) {
         awaitingInput.put(player.getUniqueId(), callback);

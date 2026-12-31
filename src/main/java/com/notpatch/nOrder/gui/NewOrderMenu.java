@@ -286,7 +286,7 @@ public class NewOrderMenu extends FastInv implements Listener {
                     return;
                 }
                 setHighlighted(!isHighlighted());
-                main.getMorePaperLib().scheduling().globalRegionalScheduler().run(() -> {
+                PlayerUtil.run(player, () -> {
                     updateMenuItems();
                     this.open(player);
                 });
@@ -306,7 +306,7 @@ public class NewOrderMenu extends FastInv implements Listener {
                     return;
                 }
 
-                if (pricePerItem <= 0) {
+                if (!Double.isFinite(pricePerItem) || pricePerItem <= 0) {
                     player.sendMessage(LanguageLoader.getMessage("invalid-price"));
                     NSound.error(player);
                     return;
@@ -368,7 +368,7 @@ public class NewOrderMenu extends FastInv implements Listener {
                 player.sendMessage(ColorUtil.hexColor(LanguageLoader.getMessage("invalid-quantity")));
                 NSound.error(player);
 
-                main.getMorePaperLib().scheduling().globalRegionalScheduler().runDelayed(() -> {
+                PlayerUtil.runDelayed(player, () -> {
                     this.open(player);
                     player.sendMessage(ColorUtil.hexColor(LanguageLoader.getMessage("enter-quantity")));
                 }, 5L);
@@ -383,7 +383,7 @@ public class NewOrderMenu extends FastInv implements Listener {
             player.sendMessage(ColorUtil.hexColor(LanguageLoader.getMessage("quantity-set")
                     .replace("%quantity%", String.valueOf(amount))));
 
-            main.getMorePaperLib().scheduling().globalRegionalScheduler().runDelayed(() -> {
+            PlayerUtil.runDelayed(player, () -> {
                 updateMenuItems();
                 this.open(player);
             }, 5L);
@@ -392,7 +392,7 @@ public class NewOrderMenu extends FastInv implements Listener {
             player.sendMessage(ColorUtil.hexColor(LanguageLoader.getMessage("invalid-quantity")));
             NSound.error(player);
 
-            main.getMorePaperLib().scheduling().globalRegionalScheduler().runDelayed(() -> {
+            PlayerUtil.runDelayed(player, () -> {
                 this.open(player);
                 player.sendMessage(ColorUtil.hexColor(LanguageLoader.getMessage("enter-quantity")));
             }, 5L);
@@ -406,7 +406,11 @@ public class NewOrderMenu extends FastInv implements Listener {
     private void processPriceInput(Player player, String input) {
         try {
             double price = Double.parseDouble(input);
-            
+            if (!Double.isFinite(price)) {
+                // parseDouble accepts "NaN" and "Infinity"
+                throw new NumberFormatException(input);
+            }
+
             // Get min and max price for the selected item
             double minPrice = selectedItem != null ? Settings.getMinPricePerItem(selectedItem.getType()) : Settings.MIN_PRICE_PER_ITEM;
             double maxPrice = selectedItem != null ? Settings.getMaxPricePerItem(selectedItem.getType()) : Settings.MAX_PRICE_PER_ITEM;
@@ -416,7 +420,7 @@ public class NewOrderMenu extends FastInv implements Listener {
                         .replace("%min_price%", String.format("%.2f", minPrice))));
                 NSound.error(player);
 
-                main.getMorePaperLib().scheduling().globalRegionalScheduler().runDelayed(() -> {
+                PlayerUtil.runDelayed(player, () -> {
                     this.open(player);
                     player.sendMessage(ColorUtil.hexColor(LanguageLoader.getMessage("enter-price")));
                 }, 5L);
@@ -432,7 +436,7 @@ public class NewOrderMenu extends FastInv implements Listener {
                         .replace("%max_price%", String.format("%.2f", maxPrice))));
                 NSound.error(player);
 
-                main.getMorePaperLib().scheduling().globalRegionalScheduler().runDelayed(() -> {
+                PlayerUtil.runDelayed(player, () -> {
                     this.open(player);
                     player.sendMessage(ColorUtil.hexColor(LanguageLoader.getMessage("enter-price")));
                 }, 5L);
@@ -447,7 +451,7 @@ public class NewOrderMenu extends FastInv implements Listener {
             player.sendMessage(ColorUtil.hexColor(LanguageLoader.getMessage("price-set")
                     .replace("%price%", String.valueOf(price))));
 
-            main.getMorePaperLib().scheduling().globalRegionalScheduler().runDelayed(() -> {
+            PlayerUtil.runDelayed(player, () -> {
                 updateMenuItems();
                 this.open(player);
             }, 5L);
@@ -456,7 +460,7 @@ public class NewOrderMenu extends FastInv implements Listener {
             player.sendMessage(ColorUtil.hexColor(LanguageLoader.getMessage("invalid-price")));
             NSound.error(player);
 
-            main.getMorePaperLib().scheduling().globalRegionalScheduler().runDelayed(() -> {
+            PlayerUtil.runDelayed(player, () -> {
                 this.open(player);
                 player.sendMessage(ColorUtil.hexColor(LanguageLoader.getMessage("enter-price")));
             }, 5L);

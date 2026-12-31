@@ -7,6 +7,7 @@ import com.notpatch.nOrder.Settings;
 import com.notpatch.nOrder.model.Order;
 import com.notpatch.nOrder.model.OrderSortType;
 import com.notpatch.nOrder.util.ItemStackHelper;
+import com.notpatch.nOrder.util.PlayerUtil;
 import com.notpatch.nOrder.util.StringUtil;
 import com.notpatch.nlib.effect.NSound;
 import com.notpatch.nlib.fastinv.FastInv;
@@ -107,16 +108,16 @@ public class MainOrderMenu extends FastInv {
     }
 
     private List<Order> filterOrders(List<Order> orders, String filterType, String filterValue) {
-        return switch (filterType.toLowerCase()) {
+        return switch (filterType.toLowerCase(Locale.ROOT)) {
             case "item" -> orders.stream()
-                    .filter(order -> order.getMaterial().name().toLowerCase()
-                            .contains(filterValue.toLowerCase()))
+                    .filter(order -> order.getMaterial().name().toLowerCase(Locale.ROOT)
+                            .contains(filterValue.toLowerCase(Locale.ROOT)))
                     .toList();
             case "player" -> orders.stream()
                     .filter(order -> {
                         String playerName = order.getPlayerName();
-                        return playerName != null && playerName.toLowerCase()
-                                .contains(filterValue.toLowerCase());
+                        return playerName != null && playerName.toLowerCase(Locale.ROOT)
+                                .contains(filterValue.toLowerCase(Locale.ROOT));
                     })
                     .toList();
             default -> orders;
@@ -158,8 +159,9 @@ public class MainOrderMenu extends FastInv {
             material = Material.HOPPER;
         }
 
-        String sortName = LanguageLoader.getMessage("sort-type-" + sortType.name().toLowerCase().replace("_", "-"));
+        String sortName = LanguageLoader.getMessage("sort-type-" + sortType.name().toLowerCase(Locale.ROOT).replace("_", "-"));
         String itemName = ColorUtil.hexColor(sortSection.getString("name", "&f&lSort").replace("%sort_type%", sortName));
+        int customModelData = sortSection.getInt("custom-model-data", 0);
         List<String> lore = sortSection.getStringList("lore").stream()
                 .map(line -> ColorUtil.hexColor(line.replace("%sort_type%", sortName)))
                 .collect(Collectors.toList());
@@ -168,6 +170,7 @@ public class MainOrderMenu extends FastInv {
                 .material(material)
                 .displayName(itemName)
                 .lore(lore)
+                .customModelData(customModelData)
                 .build();
 
         setItem(slot, sortItem, e -> handleMenuAction("sort-orders", e.getWhoClicked()));
@@ -282,7 +285,7 @@ public class MainOrderMenu extends FastInv {
         List<ItemFlag> itemFlags = new ArrayList<>();
         for (String flag : flags) {
             try {
-                String formattedFlag = flag.toUpperCase().replace("-", "_");
+                String formattedFlag = flag.toUpperCase(Locale.ROOT).replace("-", "_");
                 ItemFlag itemFlag = ItemFlag.valueOf(formattedFlag);
                 itemFlags.add(itemFlag);
             } catch (IllegalArgumentException e) {
@@ -370,17 +373,15 @@ public class MainOrderMenu extends FastInv {
 
 
     private void handleOrderClick(Order order, HumanEntity hPlayer) {
+        Player clicker = (Player) hPlayer;
         closedByAction = true;
-        player.closeInventory();
-        if (order.isOwner(player)) {
-            main.getMorePaperLib().scheduling().globalRegionalScheduler().run(() -> {
-                new OrderTakeMenu(order).open(player);
-            });
-
-            return;
-        }
-        main.getMorePaperLib().scheduling().globalRegionalScheduler().run(() -> {
-            new OrderDetailsMenu(order).open(player);
+        clicker.closeInventory();
+        PlayerUtil.run(clicker, () -> {
+            if (order.isOwner(clicker)) {
+                new OrderTakeMenu(order).open(clicker);
+            } else {
+                new OrderDetailsMenu(order).open(clicker);
+            }
         });
     }
 
@@ -417,7 +418,7 @@ public class MainOrderMenu extends FastInv {
             case "new-order" -> {
                 closedByAction = true;
                 player.closeInventory();
-                main.getMorePaperLib().scheduling().globalRegionalScheduler().run(() -> {
+                PlayerUtil.run((Player) player, () -> {
                     main.getNewOrderMenuManager().getOrCreateMenu((Player) player).open((Player) player);
                 });
             }
@@ -426,7 +427,7 @@ public class MainOrderMenu extends FastInv {
                 player.closeInventory();
                 player.sendMessage(LanguageLoader.getMessage("enter-item"));
                 main.getChatInputManager().setAwaitingInput((Player) player, searchValue -> {
-                    main.getMorePaperLib().scheduling().globalRegionalScheduler().run(() -> {
+                    PlayerUtil.run((Player) player, () -> {
                         new MainOrderMenu(1, main.getOrderManager().getAllOrders(),
                                 "item", searchValue, (Player) player, sortType).open((Player) player);
                     });
@@ -435,7 +436,7 @@ public class MainOrderMenu extends FastInv {
             case "your-orders" -> {
                 closedByAction = true;
                 player.closeInventory();
-                main.getMorePaperLib().scheduling().globalRegionalScheduler().run(() -> {
+                PlayerUtil.run((Player) player, () -> {
                     new YourOrdersMenu((Player) player).open((Player) player);
                 });
             }
@@ -443,7 +444,7 @@ public class MainOrderMenu extends FastInv {
                 if (currentPage < Math.ceil((double) filteredOrders.size() / itemsPerPage)) {
                     closedByAction = true;
                     player.closeInventory();
-                    main.getMorePaperLib().scheduling().globalRegionalScheduler().run(() -> {
+                    PlayerUtil.run((Player) player, () -> {
                         new MainOrderMenu(currentPage + 1, filteredOrders, null, null, (Player) player, sortType).open((Player) player);
                     });
                 }
@@ -452,7 +453,7 @@ public class MainOrderMenu extends FastInv {
                 if (currentPage > 1) {
                     closedByAction = true;
                     player.closeInventory();
-                    main.getMorePaperLib().scheduling().globalRegionalScheduler().run(() -> {
+                    PlayerUtil.run((Player) player, () -> {
                         new MainOrderMenu(currentPage - 1, filteredOrders, null, null, (Player) player, sortType).open((Player) player);
                     });
                 }
@@ -462,7 +463,7 @@ public class MainOrderMenu extends FastInv {
                 player.closeInventory();
                 OrderSortType nextSort = sortType.next();
                 List<Order> baseOrders = main.getOrderManager().getAllOrders();
-                main.getMorePaperLib().scheduling().globalRegionalScheduler().run(() -> {
+                PlayerUtil.run((Player) player, () -> {
                     new MainOrderMenu(1, baseOrders, null, null, (Player) player, nextSort).open((Player) player);
                 });
             }
@@ -481,7 +482,7 @@ public class MainOrderMenu extends FastInv {
         if (!backOnClose) return;
         if (parentMenuId == null || parentMenuId.isEmpty()) return;
 
-        main.getDynamicMenuManager().openMenuById(player, parentMenuId);
+        main.getDynamicMenuManager().openMenuById((Player) event.getPlayer(), parentMenuId);
     }
 
     @Override

@@ -65,7 +65,10 @@ public class OrderTakeMenu extends FastInv {
         ConfigurationSection takeAllSection = config.getConfigurationSection("order-take-menu.items.take-all");
         if (takeAllSection != null) {
             ItemStack takeAllItem = ItemStackHelper.fromSection(takeAllSection);
-            setItem(takeAllSection.getInt("slot"), takeAllItem, e -> handleTakeAll((Player) e.getWhoClicked()));
+            setItem(takeAllSection.getInt("slot"), takeAllItem, e -> {
+                Player player = (Player) e.getWhoClicked();
+                withLock(player, () -> handleTakeAll(player));
+            });
         }
 
         updateInfoItem();
@@ -111,6 +114,9 @@ public class OrderTakeMenu extends FastInv {
             getInventory().setItem(slot, null);
         }
 
+        // Without its item plugin an old custom item order would hand out the plain base material
+        if (!main.getOrderManager().resolveItem(order)) return;
+
         int remainingAmount = order.getDelivered() - order.getCollected();
         int slotIndex = 0;
         int maxStackSize = order.getItem().getMaxStackSize();
@@ -131,6 +137,23 @@ public class OrderTakeMenu extends FastInv {
     private void handleItemClick(InventoryClickEvent e, int clickedSlot) {
         e.setCancelled(true);
         Player player = (Player) e.getWhoClicked();
+        withLock(player, () -> collectSlot(e, player, clickedSlot));
+    }
+
+    private void withLock(Player player, Runnable action) {
+        if (!order.tryLock()) {
+            player.sendMessage(LanguageLoader.getMessage("order-processing"));
+            NSound.error(player);
+            return;
+        }
+        try {
+            action.run();
+        } finally {
+            order.unlock();
+        }
+    }
+
+    private void collectSlot(InventoryClickEvent e, Player player, int clickedSlot) {
         ItemStack clickedItem = getInventory().getItem(clickedSlot);
 
         if (clickedItem == null || clickedItem.getType() == Material.AIR) {
@@ -138,6 +161,10 @@ public class OrderTakeMenu extends FastInv {
         }
 
         int itemAmount = clickedItem.getAmount();
+        if (itemAmount > order.getDelivered() - order.getCollected()) {
+            loadDeliveredItems();
+            return;
+        }
 
         if (e.getClick() == ClickType.DROP) {
             getInventory().setItem(clickedSlot, null);
@@ -183,6 +210,12 @@ public class OrderTakeMenu extends FastInv {
     }
 
     private void handleTakeAll(Player player) {
+        if (!main.getOrderManager().resolveItem(order)) {
+            player.sendMessage(LanguageLoader.getMessage("custom-item-unavailable"));
+            NSound.error(player);
+            return;
+        }
+
         List<Integer> slots = main.getConfigurationManager()
                 .getMenuConfiguration().getConfiguration()
                 .getIntegerList("order-take-menu.delivery-slots");
@@ -248,6 +281,8 @@ public class OrderTakeMenu extends FastInv {
             closedByAction = true;
             player.closeInventory();
             main.getOrderManager().removeOrder(order);
+        } else {
+            main.getOrderManager().saveOrder(order);
         }
     }
 

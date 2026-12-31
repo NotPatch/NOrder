@@ -10,6 +10,7 @@ import java.io.BufferedReader;
 import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.nio.charset.StandardCharsets;
 import java.util.concurrent.CompletableFuture;
 
 public class UpdateChecker {
@@ -36,28 +37,18 @@ public class UpdateChecker {
                 int responseCode = connection.getResponseCode();
 
                 if (responseCode == 200) {
-                    BufferedReader reader = new BufferedReader(
-                            new InputStreamReader(connection.getInputStream())
-                    );
-
-                    StringBuilder response = new StringBuilder();
-                    String line;
-                    while ((line = reader.readLine()) != null) {
-                        response.append(line);
+                    JsonObject json;
+                    try (BufferedReader reader = new BufferedReader(
+                            new InputStreamReader(connection.getInputStream(), StandardCharsets.UTF_8))) {
+                        json = JsonParser.parseReader(reader).getAsJsonObject();
                     }
-                    reader.close();
-
-
-                    String jsonResponse = response.toString().trim().replaceAll("\\s+", " ");
-
-                    JsonObject json = JsonParser.parseString(jsonResponse).getAsJsonObject();
 
                     String latestVersion = json.get("version").getAsString();
-                    String message = json.get("message").getAsString();
+                    String message = json.has("message") ? json.get("message").getAsString() : "";
                     boolean critical = json.has("critical") &&
                             json.get("critical").getAsBoolean();
 
-                    String currentVersion = main.getDescription().getVersion().split("-")[0];
+                    String currentVersion = main.getDescription().getVersion();
                     VersionComparison comparison = compareVersions(currentVersion, latestVersion);
 
                     UpdateInfo updateInfo = new UpdateInfo(currentVersion, latestVersion, message, critical, comparison);
@@ -66,6 +57,7 @@ public class UpdateChecker {
                     future.complete(updateInfo);
 
                 } else {
+                    NLogger.warn("Failed to check for updates: HTTP " + responseCode);
                     future.completeExceptionally(
                             new Exception("HTTP Error: " + responseCode)
                     );
@@ -88,7 +80,7 @@ public class UpdateChecker {
     }
 
     private void sendUpdateNotification(UpdateInfo updateInfo) {
-        if (updateInfo.isCritical()) {
+        if (updateInfo.isCritical() && updateInfo.isUpdateAvailable()) {
             NLogger.error("A critical update is available! Please update immediately!");
         }
         switch (updateInfo.getVersionComparison()) {
@@ -103,9 +95,9 @@ public class UpdateChecker {
             case UP_TO_DATE -> {
                 NLogger.info("You are running the latest version: " + updateInfo.getCurrentVersion());
             }
-            case OUTDATED -> {
-                NLogger.warn("You are running an outdated version: " + updateInfo.getCurrentVersion() + ". Latest version: " + updateInfo.getLatestVersion());
-                NLogger.warn("Update Info: " + updateInfo.getMessage());
+            case NEWER_THAN_RELEASED -> {
+                // The published message and critical flag belong to an older version, so they are not shown
+                NLogger.info("You are running a newer version (" + updateInfo.getCurrentVersion() + ") than the latest published one (" + updateInfo.getLatestVersion() + ").");
             }
             case UNKNOWN -> {
                 NLogger.warn("Could not determine update status for version: " + updateInfo.getCurrentVersion());
@@ -115,8 +107,8 @@ public class UpdateChecker {
 
     private VersionComparison compareVersions(String current, String latest) {
         try {
-            String[] currentParts = current.replace("v", "").split("\\.");
-            String[] latestParts = latest.replace("v", "").split("\\.");
+            String[] currentParts = numericPart(current).split("\\.");
+            String[] latestParts = numericPart(latest).split("\\.");
 
             int length = Math.max(currentParts.length, latestParts.length);
 
@@ -132,7 +124,7 @@ public class UpdateChecker {
                     }
                     return VersionComparison.MINOR_UPDATE;
                 } else if (latestPart < currentPart) {
-                    return VersionComparison.OUTDATED;
+                    return VersionComparison.NEWER_THAN_RELEASED;
                 }
             }
 
@@ -141,6 +133,11 @@ public class UpdateChecker {
         } catch (NumberFormatException e) {
             return VersionComparison.UNKNOWN;
         }
+    }
+
+    // "v1.4.3-SNAPSHOT" -> "1.4.3"
+    private static String numericPart(String version) {
+        return version.trim().replace("v", "").split("-")[0];
     }
 
     @Data
@@ -152,7 +149,7 @@ public class UpdateChecker {
         private final boolean critical;
         private final VersionComparison versionComparison;
 
-        private boolean isUpdateAvailable() {
+        public boolean isUpdateAvailable() {
             return versionComparison == VersionComparison.MAJOR_UPDATE ||
                     versionComparison == VersionComparison.MINOR_UPDATE;
         }
@@ -163,7 +160,7 @@ public class UpdateChecker {
         UP_TO_DATE,
         MINOR_UPDATE,
         MAJOR_UPDATE,
-        OUTDATED,
+        NEWER_THAN_RELEASED,
         UNKNOWN
     }
 

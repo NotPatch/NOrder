@@ -7,6 +7,7 @@ import com.notpatch.nOrder.Settings;
 import com.notpatch.nOrder.model.Order;
 import com.notpatch.nOrder.model.OrderStatus;
 import com.notpatch.nOrder.util.ItemStackHelper;
+import com.notpatch.nOrder.util.PlayerUtil;
 import com.notpatch.nOrder.util.StringUtil;
 import com.notpatch.nlib.effect.NSound;
 import com.notpatch.nlib.fastinv.FastInv;
@@ -29,6 +30,7 @@ import org.bukkit.inventory.meta.ItemMeta;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 public class YourOrdersMenu extends FastInv {
@@ -159,7 +161,7 @@ public class YourOrdersMenu extends FastInv {
         List<ItemFlag> itemFlags = new ArrayList<>();
         for (String flag : flags) {
             try {
-                String formattedFlag = flag.toUpperCase().replace("-", "_");
+                String formattedFlag = flag.toUpperCase(Locale.ROOT).replace("-", "_");
                 ItemFlag itemFlag = ItemFlag.valueOf(formattedFlag);
                 itemFlags.add(itemFlag);
             } catch (IllegalArgumentException e) {
@@ -259,7 +261,7 @@ public class YourOrdersMenu extends FastInv {
             });
             return;
         }
-        main.getMorePaperLib().scheduling().globalRegionalScheduler().run(() -> {
+        PlayerUtil.run((Player) player, () -> {
             new OrderTakeMenu(order).open((Player) player);
         });
     }
@@ -270,7 +272,7 @@ public class YourOrdersMenu extends FastInv {
         } else {
             main.getChatInputManager().cancelInput(player);
         }
-        main.getMorePaperLib().scheduling().globalRegionalScheduler().runDelayed(() -> {
+        PlayerUtil.runDelayed(player, () -> {
             new YourOrdersMenu(player).open(player);
         }, 5L);
     }
@@ -334,7 +336,7 @@ public class YourOrdersMenu extends FastInv {
             case "back":
                 closedByAction = true;
                 player.closeInventory();
-                main.getMorePaperLib().scheduling().globalRegionalScheduler().run(() -> {
+                PlayerUtil.run((Player) player, () -> {
                     new MainOrderMenu(this.player).open((Player) player);
                 });
                 break;

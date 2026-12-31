@@ -3,12 +3,14 @@ package com.notpatch.nOrder.hook;
 import com.notpatch.nOrder.NOrder;
 import com.notpatch.nOrder.manager.OrderManager;
 import com.notpatch.nOrder.manager.PlayerStatisticsManager;
+import com.notpatch.nOrder.model.PlayerStatistics;
 import me.clip.placeholderapi.expansion.PlaceholderExpansion;
 import org.bukkit.OfflinePlayer;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.time.format.DateTimeFormatter;
+import java.util.UUID;
 
 public class PlaceholderHook extends PlaceholderExpansion {
 
@@ -102,19 +104,18 @@ public class PlaceholderHook extends PlaceholderExpansion {
                 if (player == null) {
                     return "";
                 }
-                String playerName = player.getName();
                 switch (field) {
                     case "totalOrders" -> {
-                        return getPlayerTotalOrders(playerName);
+                        return getPlayerTotalOrders(player);
                     }
                     case "totalEarnings" -> {
-                        return getPlayerTotalEarnings(playerName);
+                        return getPlayerTotalEarnings(player);
                     }
                     case "totalDelivered" -> {
-                        return getPlayerTotalDeliveredItems(playerName);
+                        return getPlayerTotalDeliveredItems(player);
                     }
                     case "totalCollected" -> {
-                        return getPlayerTotalCollectedItems(playerName);
+                        return getPlayerTotalCollectedItems(player);
                     }
                     case "currentOrder" -> {
                         return getPlayerCurrentOrders(player);
@@ -155,20 +156,21 @@ public class PlaceholderHook extends PlaceholderExpansion {
                     String playerName = playerNameBuilder.toString();
 
                     // Get OfflinePlayer for player-specific stats that need UUID
-                    OfflinePlayer targetPlayer = org.bukkit.Bukkit.getOfflinePlayer(playerName);
+                    UUID targetId = orderManager.resolvePlayerId(playerName);
+                    OfflinePlayer targetPlayer = targetId == null ? null : org.bukkit.Bukkit.getOfflinePlayer(targetId);
 
                     switch (lastPart) {
                         case "totalOrders" -> {
-                            return getPlayerTotalOrders(playerName);
+                            return getPlayerTotalOrders(targetPlayer);
                         }
                         case "totalEarnings" -> {
-                            return getPlayerTotalEarnings(playerName);
+                            return getPlayerTotalEarnings(targetPlayer);
                         }
                         case "totalDelivered" -> {
-                            return getPlayerTotalDeliveredItems(playerName);
+                            return getPlayerTotalDeliveredItems(targetPlayer);
                         }
                         case "totalCollected" -> {
-                            return getPlayerTotalCollectedItems(playerName);
+                            return getPlayerTotalCollectedItems(targetPlayer);
                         }
                         case "currentOrder" -> {
                             return getPlayerCurrentOrders(targetPlayer);
@@ -229,24 +231,31 @@ public class PlaceholderHook extends PlaceholderExpansion {
         return orderManager.getOrderById(orderId).getExpirationDate().format(dateTimeFormatter);
     }
 
-    private String getPlayerTotalOrders(String playerName) {
-        if (playerStatsManager.getStatisticsByName(playerName) == null) return "0";
-        return playerStatsManager.getStatisticsByName(playerName).getTotalOrders() + "";
+    /**
+     * Looked up by UUID, so a name change does not lose the statistics.
+     */
+    private PlayerStatistics getStatistics(OfflinePlayer player) {
+        return player == null ? null : playerStatsManager.getStatisticsMap().get(player.getUniqueId());
     }
 
-    private String getPlayerTotalEarnings(String playerName) {
-        if (playerStatsManager.getStatisticsByName(playerName) == null) return "0";
-        return playerStatsManager.getStatisticsByName(playerName).getTotalEarnings() + "";
+    private String getPlayerTotalOrders(OfflinePlayer player) {
+        PlayerStatistics stats = getStatistics(player);
+        return stats == null ? "0" : String.valueOf(stats.getTotalOrders());
     }
 
-    private String getPlayerTotalDeliveredItems(String playerName) {
-        if (playerStatsManager.getStatisticsByName(playerName) == null) return "0";
-        return playerStatsManager.getStatisticsByName(playerName).getDeliveredItems() + "";
+    private String getPlayerTotalEarnings(OfflinePlayer player) {
+        PlayerStatistics stats = getStatistics(player);
+        return stats == null ? "0" : String.valueOf(stats.getTotalEarnings());
     }
 
-    private String getPlayerTotalCollectedItems(String playerName) {
-        if (playerStatsManager.getStatisticsByName(playerName) == null) return "0";
-        return playerStatsManager.getStatisticsByName(playerName).getCollectedItems() + "";
+    private String getPlayerTotalDeliveredItems(OfflinePlayer player) {
+        PlayerStatistics stats = getStatistics(player);
+        return stats == null ? "0" : String.valueOf(stats.getDeliveredItems());
+    }
+
+    private String getPlayerTotalCollectedItems(OfflinePlayer player) {
+        PlayerStatistics stats = getStatistics(player);
+        return stats == null ? "0" : String.valueOf(stats.getCollectedItems());
     }
 
     private String getPlayerCurrentOrders(OfflinePlayer player) {
