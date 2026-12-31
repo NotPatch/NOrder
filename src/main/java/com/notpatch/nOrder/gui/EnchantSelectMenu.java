@@ -170,7 +170,7 @@ public class EnchantSelectMenu extends FastInv {
 
     private String formatEnchantmentName(String name) {
         return Arrays.stream(name.split("_"))
-                .map(s -> s.substring(0, 1).toUpperCase() + s.substring(1).toLowerCase())
+                .map(s -> s.substring(0, 1).toUpperCase(Locale.ROOT) + s.substring(1).toLowerCase(Locale.ROOT))
                 .collect(Collectors.joining(" "));
     }
 

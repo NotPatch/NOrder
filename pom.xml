@@ -6,7 +6,7 @@
 
     <groupId>com.notpatch</groupId>
     <artifactId>NOrder</artifactId>
-    <version>1.4.2</version>
+    <version>1.5.0</version>
     <packaging>jar</packaging>
 
     <name>NOrder</name>
@@ -48,27 +48,6 @@
                     </execution>
                 </executions>
             </plugin>
-            <plugin>
-                <groupId>org.apache.maven.plugins</groupId>
-                <artifactId>maven-antrun-plugin</artifactId>
-                <version>3.1.0</version>
-                <executions>
-                    <execution>
-                        <phase>package</phase>
-                        <goals>
-                            <goal>run</goal>
-                        </goals>
-                        <configuration>
-                            <target>
-                                <copy file="${project.build.directory}/${project.build.finalName}.jar"
-                                      todir="C:/Users/Nitra/Desktop/Minecraft Server/plugins"
-                                      overwrite="true"/>
-                                <echo message="Plugin kopyalandı: C:/Users/Nitra/Desktop/Minecraft Server/plugins/${project.build.finalName}.jar"/>
-                            </target>
-                        </configuration>
-                    </execution>
-                </executions>
-            </plugin>
         </plugins>
         <resources>
             <resource>
@@ -91,10 +70,6 @@
         <repository>
             <id>placeholderapi</id>
             <url>https://repo.extendedclip.com/releases/</url>
-        </repository>
-        <repository>
-            <id>matteodev</id>
-            <url>https://maven.devs.beer/</url>
         </repository>
         <repository>
             <id>nexomc</id>
@@ -125,7 +100,7 @@
         <dependency>
             <groupId>com.github.notpatch</groupId>
             <artifactId>NLib</artifactId>
-            <version>1.5.2</version>
+            <version>1.5.3</version>
             <scope>provided</scope>
         </dependency>
         <dependency>
@@ -165,9 +140,9 @@
             <scope>provided</scope>
         </dependency>
         <dependency>
-            <groupId>dev.lone</groupId>
-            <artifactId>api-itemsadder</artifactId>
-            <version>4.0.10</version>
+            <groupId>beer.devs</groupId>
+            <artifactId>itemsadder-api</artifactId>
+            <version>4.0.17</version>
             <scope>provided</scope>
         </dependency>
         <dependency>

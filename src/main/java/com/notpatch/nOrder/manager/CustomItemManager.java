@@ -10,6 +10,7 @@ import org.bukkit.inventory.ItemStack;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 public class CustomItemManager {
 
@@ -89,9 +90,9 @@ public class CustomItemManager {
                     String itemId = provider.getCustomItemId(item);
                     if (itemId != null) {
                         if (!itemId.contains(":")) {
-                            return provider.getProviderName().toLowerCase() + ":" + itemId;
+                            return provider.getProviderName().toLowerCase(Locale.ROOT) + ":" + itemId;
                         }
-                        return provider.getProviderName().toLowerCase() + ":" + itemId;
+                        return provider.getProviderName().toLowerCase(Locale.ROOT) + ":" + itemId;
                     }
                 }
             } catch (NoClassDefFoundError | Exception e) {
@@ -106,10 +107,11 @@ public class CustomItemManager {
         String[] parts = fullItemId.split(":", 2);
 
         if (parts.length >= 2) {
-            String firstPart = parts[0].toLowerCase();
+            String firstPart = parts[0];
 
             for (CustomItemProvider provider : providers) {
-                if (provider.getProviderName().toLowerCase().equals(firstPart)) {
+                // Ignoring case also matches the dotless i that older versions saved on Turkish systems
+                if (provider.getProviderName().equalsIgnoreCase(firstPart)) {
                     String itemId = fullItemId.substring(firstPart.length() + 1);
                     if (Settings.DEBUG) {
                         NLogger.info("Loading " + provider.getProviderName() + " item: " + itemId);

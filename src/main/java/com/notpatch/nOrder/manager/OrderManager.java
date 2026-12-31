@@ -6,11 +6,14 @@ import com.notpatch.nOrder.Settings;
 import com.notpatch.nOrder.model.DiscordWebhook;
 import com.notpatch.nOrder.model.Order;
 import com.notpatch.nOrder.model.OrderStatus;
+import com.notpatch.nOrder.model.PlayerStatistics;
+import com.notpatch.nOrder.util.EconomyUtil;
 import com.notpatch.nOrder.util.PlayerUtil;
 import com.notpatch.nOrder.util.StringUtil;
 import com.notpatch.nlib.effect.NSound;
 import com.notpatch.nlib.util.NLogger;
 import net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer;
+import org.bukkit.Bukkit;
 import org.bukkit.Material;
 import org.bukkit.OfflinePlayer;
 import org.bukkit.enchantments.Enchantment;
@@ -21,9 +24,9 @@ import org.bukkit.inventory.meta.EnchantmentStorageMeta;
 import java.io.IOException;
 import java.sql.*;
 import java.time.Duration;
-import java.time.LocalDateTime;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.stream.Collectors;
 
@@ -32,6 +35,25 @@ public class OrderManager {
     private final NOrder main;
 
     private final Map<UUID, List<Order>> ordersByPlayer = new ConcurrentHashMap<>();
+
+    /**
+     * Every ID that is in memory or in the database, including rows that could not be loaded.
+     */
+    private final Set<String> usedIds = ConcurrentHashMap.newKeySet();
+
+    /**
+     * Removed orders whose database row still has to be deleted. Failed deletes are retried on auto-save.
+     */
+    private final Set<String> pendingDeletes = ConcurrentHashMap.newKeySet();
+
+    public enum CloseResult {
+        CLOSED,
+        /** Refunded, but kept until the owner collects the delivered items */
+        KEPT_FOR_COLLECTION,
+        BUSY,
+        NOT_ACTIVE,
+        PAYMENT_FAILED
+    }
 
     public OrderManager(NOrder main) {
         this.main = main;
@@ -44,65 +66,19 @@ public class OrderManager {
         }
 
         try (Connection conn = main.getDatabaseManager().getDataSource().getConnection();
-             PreparedStatement stmt = conn.prepareStatement("SELECT * FROM orders")) {
-
-            ResultSet rs = stmt.executeQuery();
+             PreparedStatement stmt = conn.prepareStatement("SELECT * FROM orders");
+             ResultSet rs = stmt.executeQuery()) {
 
             while (rs.next()) {
                 String orderId = rs.getString("order_id");
-                UUID playerId = UUID.fromString(rs.getString("player_id"));
-                String playerName = rs.getString("player_name");
+                usedIds.add(orderId);
 
-                String materialName = rs.getString("material");
-                Material material = Material.valueOf(materialName);
-                ItemStack item = new ItemStack(material);
-
-                String customItemId = rs.getString("custom_item_id");
-
-                String enchantmentsStr = rs.getString("enchantments");
-                if (enchantmentsStr != null && !enchantmentsStr.isEmpty()) {
-                    try {
-                        String[] enchantPairs = enchantmentsStr.split(",");
-                        for (String pair : enchantPairs) {
-                            String[] parts = pair.split(":");
-                            if (parts.length == 2) {
-                                Enchantment enchant = Enchantment.getByKey(org.bukkit.NamespacedKey.minecraft(parts[0]));
-                                int level = Integer.parseInt(parts[1]);
-                                if (enchant != null) {
-                                    if (material == Material.ENCHANTED_BOOK) {
-                                        EnchantmentStorageMeta meta = (EnchantmentStorageMeta) item.getItemMeta();
-                                        if (meta != null) {
-                                            meta.addStoredEnchant(enchant, level, true);
-                                            item.setItemMeta(meta);
-                                        }
-                                    } else {
-                                        item.addEnchantment(enchant, level);
-                                    }
-                                }
-                            }
-                        }
-                    } catch (Exception e) {
-                        NLogger.warn("Error parsing enchantments for order " + orderId + ": " + e.getMessage());
-                    }
+                try {
+                    Order order = readOrder(rs, orderId);
+                    if (order != null) addOrderAdmin(order);
+                } catch (Exception e) {
+                    NLogger.error("Skipping unreadable order " + orderId + " (it stays in the database): " + e);
                 }
-
-                int amount = rs.getInt("amount");
-                double price = rs.getDouble("price");
-                int delivered = rs.getInt("delivered");
-                int collected = rs.getInt("collected");
-                LocalDateTime expiresAt = rs.getTimestamp("expires_at").toLocalDateTime();
-                LocalDateTime createdAt = rs.getTimestamp("created_at").toLocalDateTime();
-                boolean highlight = rs.getBoolean("highlight");
-                String status = rs.getString("status");
-
-                if (status.equalsIgnoreCase("ARCHIVED") || status.equalsIgnoreCase("CANCELLED")) continue;
-
-                Order order = new Order(orderId, playerId, playerName, item, customItemId, amount, price, createdAt, expiresAt, highlight);
-                order.setStatus(OrderStatus.valueOf(status));
-                order.setDelivered(delivered);
-                order.setCollected(collected);
-
-                addOrderAdmin(order);
             }
 
             NLogger.info("Total " + getAllOrders().size() + " orders loaded successfully.");
@@ -112,61 +88,203 @@ public class OrderManager {
         }
     }
 
+    private Order readOrder(ResultSet rs, String orderId) throws SQLException {
+        String status = rs.getString("status");
+        if (status.equalsIgnoreCase("ARCHIVED") || status.equalsIgnoreCase("CANCELLED")) return null;
 
-    public void saveOrders() {
-        if (!main.getDatabaseManager().isConnectionValid()) {
-            NLogger.error("Database connection is null. Cannot save orders.");
-            return;
+        double price = rs.getDouble("price");
+        if (!Double.isFinite(price)) throw new IllegalArgumentException("invalid price " + price);
+
+        String customItemId = rs.getString("custom_item_id");
+        boolean custom = customItemId != null && !customItemId.isEmpty();
+
+        String itemData = rs.getString("item_data");
+        ItemStack item = decodeItem(itemData, orderId);
+        boolean exact = item != null || !custom;
+        if (item == null) {
+            itemData = null;
+            item = readPlainItem(rs, orderId);
         }
-        String sql = """
-                INSERT INTO orders (order_id, player_id, player_name, material, custom_item_id, enchantments, amount, price, delivered, collected, created_at, expires_at, highlight, status)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+
+        Order order = new Order(orderId, UUID.fromString(rs.getString("player_id")), rs.getString("player_name"),
+                item, customItemId, rs.getInt("amount"), price,
+                rs.getTimestamp("created_at").toLocalDateTime(), rs.getTimestamp("expires_at").toLocalDateTime(),
+                rs.getBoolean("highlight"));
+        order.setStatus(OrderStatus.valueOf(status));
+        order.setDelivered(rs.getInt("delivered"));
+        order.setCollected(rs.getInt("collected"));
+        order.setPaid(rs.getBoolean("paid"));
+        order.setItemExact(exact);
+        order.setItemData(itemData);
+        return order;
+    }
+
+    /**
+     * Rebuilds an item from its material and enchantments, for orders saved before item_data existed.
+     */
+    private ItemStack readPlainItem(ResultSet rs, String orderId) throws SQLException {
+        Material material = Material.valueOf(rs.getString("material"));
+        ItemStack item = new ItemStack(material);
+
+        String enchantmentsStr = rs.getString("enchantments");
+        if (enchantmentsStr == null || enchantmentsStr.isEmpty()) return item;
+
+        try {
+            for (String pair : enchantmentsStr.split(",")) {
+                String[] parts = pair.split(":");
+                if (parts.length != 2) continue;
+
+                Enchantment enchant = Enchantment.getByKey(org.bukkit.NamespacedKey.minecraft(parts[0]));
+                int level = Integer.parseInt(parts[1]);
+                if (enchant == null) continue;
+
+                if (material == Material.ENCHANTED_BOOK) {
+                    EnchantmentStorageMeta meta = (EnchantmentStorageMeta) item.getItemMeta();
+                    if (meta != null) {
+                        meta.addStoredEnchant(enchant, level, true);
+                        item.setItemMeta(meta);
+                    }
+                } else {
+                    item.addEnchantment(enchant, level);
+                }
+            }
+        } catch (Exception e) {
+            NLogger.warn("Error parsing enchantments for order " + orderId + ": " + e.getMessage());
+        }
+        return item;
+    }
+
+    private String encodeItem(ItemStack item) {
+        try {
+            return Base64.getEncoder().encodeToString(item.serializeAsBytes());
+        } catch (RuntimeException e) {
+            NLogger.warn("Could not serialize order item " + item.getType() + ": " + e.getMessage());
+            return null;
+        }
+    }
+
+    private ItemStack decodeItem(String data, String orderId) {
+        if (data == null || data.isEmpty()) return null;
+        try {
+            return ItemStack.deserializeBytes(Base64.getDecoder().decode(data));
+        } catch (RuntimeException e) {
+            NLogger.warn("Could not read the saved item of order " + orderId + ": " + e.getMessage());
+            return null;
+        }
+    }
+
+    /**
+     * Makes sure a custom item order holds the real custom item and not just its base material.
+     *
+     * @return false if the item plugin cannot provide the item (yet)
+     */
+    public boolean resolveItem(Order order) {
+        if (!order.isCustomItem() || order.isItemExact()) return true;
+
+        CustomItemManager customItems = main.getCustomItemManager();
+        ItemStack item = customItems == null ? null : customItems.getCustomItem(order.getCustomItemId());
+        if (item == null) return false;
+
+        item = item.clone();
+        item.setAmount(1);
+        order.setItem(item);
+        order.setItemData(encodeItem(item));
+        order.setItemExact(true);
+        saveOrder(order);
+        return true;
+    }
+
+    /**
+     * Deliveries to custom item orders need the item plugin, otherwise items cannot be told apart.
+     */
+    public boolean canCompareItem(Order order) {
+        if (!order.isCustomItem()) return true;
+        return resolveItem(order) && main.getCustomItemManager() != null
+                && main.getCustomItemManager().isCustomItem(order.getItem());
+    }
+
+    /**
+     * Queues a save of one order. Call this after every change so a crash cannot undo it.
+     */
+    public void saveOrder(Order order) {
+        main.getDatabaseManager().submit(() -> {
+            if (isTracked(order)) writeOrders(List.of(order));
+        });
+    }
+
+    /**
+     * Queues a save of all orders. {@link com.notpatch.nOrder.database.DatabaseManager#disconnect()} waits for it.
+     */
+    public void saveOrders() {
+        main.getDatabaseManager().submit(() -> {
+            for (String orderId : pendingDeletes) {
+                deleteFromDatabase(orderId);
+            }
+
+            List<Order> orders = ordersByPlayer.values().stream().flatMap(List::stream).toList();
+            if (writeOrders(orders)) {
+                NLogger.info("Orders saved successfully.");
+            }
+        });
+    }
+
+    private boolean isTracked(Order order) {
+        List<Order> orders = ordersByPlayer.get(order.getPlayerId());
+        return orders != null && orders.stream().anyMatch(o -> o == order);
+    }
+
+    private boolean writeOrders(List<Order> orders) {
+        String sql = main.getDatabaseManager().isUsingSQLite()
+                ? """
+                INSERT OR REPLACE INTO orders (order_id, player_id, player_name, material, custom_item_id, item_data, paid, enchantments, amount, price, delivered, collected, created_at, expires_at, highlight, status)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """
+                : """
+                INSERT INTO orders (order_id, player_id, player_name, material, custom_item_id, item_data, paid, enchantments, amount, price, delivered, collected, created_at, expires_at, highlight, status)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON DUPLICATE KEY UPDATE
+                player_name = VALUES(player_name),
+                item_data = VALUES(item_data),
                 delivered = VALUES(delivered),
                 collected = VALUES(collected),
                 status = VALUES(status)
                 """;
 
-        if (main.getDatabaseManager().isUsingSQLite()) {
-            sql = """
-                    INSERT OR REPLACE INTO orders (order_id, player_id, player_name, material, custom_item_id, enchantments, amount, price, delivered, collected, created_at, expires_at, highlight, status)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    """;
+        if (main.getDatabaseManager().getDataSource() == null) {
+            NLogger.error("Database connection is null. Cannot save orders.");
+            return false;
         }
 
         try (Connection conn = main.getDatabaseManager().getDataSource().getConnection();
              PreparedStatement stmt = conn.prepareStatement(sql)) {
 
-            for (List<Order> orders : ordersByPlayer.values()) {
-                for (Order order : orders) {
+            for (Order order : orders) {
+                stmt.setString(1, order.getId());
+                stmt.setString(2, order.getPlayerId().toString());
+                stmt.setString(3, order.getPlayerName());
+                stmt.setString(4, order.getMaterial().name());
+                stmt.setString(5, order.getCustomItemId());
+                stmt.setString(6, order.getItemData());
+                stmt.setBoolean(7, order.isPaid());
+                stmt.setString(8, formatEnchantments(order.getItem()));
+                stmt.setInt(9, order.getAmount());
+                stmt.setDouble(10, order.getPrice());
+                stmt.setInt(11, order.getDelivered());
+                stmt.setInt(12, order.getCollected());
+                stmt.setTimestamp(13, Timestamp.valueOf(order.getCreatedAt()));
+                stmt.setTimestamp(14, Timestamp.valueOf(order.getExpirationDate()));
+                stmt.setBoolean(15, order.isHighlight());
+                stmt.setString(16, order.getStatus().name());
 
-                    stmt.setString(1, order.getId());
-                    stmt.setString(2, order.getPlayerId().toString());
-                    stmt.setString(3, order.getPlayerName());
-                    stmt.setString(4, order.getMaterial().name());
-                    stmt.setString(5, order.getCustomItemId()); // custom_item_id
-
-                    String enchantments = formatEnchantments(order.getItem());
-                    stmt.setString(6, enchantments);
-
-                    stmt.setInt(7, order.getAmount());
-                    stmt.setDouble(8, order.getPrice());
-                    stmt.setInt(9, order.getDelivered());
-                    stmt.setInt(10, order.getCollected());
-                    stmt.setTimestamp(11, Timestamp.valueOf(order.getCreatedAt()));
-                    stmt.setTimestamp(12, Timestamp.valueOf(order.getExpirationDate()));
-                    stmt.setBoolean(13, order.isHighlight());
-                    stmt.setString(14, order.getStatus().name());
-
-                    stmt.addBatch();
-                }
+                stmt.addBatch();
             }
 
             stmt.executeBatch();
-            NLogger.info("Orders saved successfully.");
+            return true;
 
         } catch (SQLException e) {
             NLogger.error("Failed to save orders: " + e.getMessage());
+            return false;
         }
     }
 
@@ -194,39 +312,73 @@ public class OrderManager {
 
 
     public List<Order> getPlayerOrders(UUID playerId) {
-        return ordersByPlayer.computeIfAbsent(playerId, k -> new ArrayList<>());
+        return new ArrayList<>(ordersByPlayer.getOrDefault(playerId, List.of()));
     }
 
     public List<Order> getPlayerOrders(String playerName) {
-        OfflinePlayer offlinePlayer = main.getServer().getOfflinePlayer(playerName);
-        UUID playerId = offlinePlayer.getUniqueId();
-        return ordersByPlayer.computeIfAbsent(playerId, k -> new ArrayList<>())
-                .stream()
+        UUID playerId = resolvePlayerId(playerName);
+        if (playerId == null) return new ArrayList<>();
+        return getPlayerOrders(playerId).stream()
                 .filter(order -> order.getStatus() == OrderStatus.ACTIVE)
                 .collect(Collectors.toList());
     }
 
     public List<Order> getPlayerOrdersIncludingCompleted(UUID playerId) {
-        return ordersByPlayer.computeIfAbsent(playerId, k -> new ArrayList<>());
+        return getPlayerOrders(playerId);
     }
 
     public List<Order> getPlayerOrdersIncludingCompleted(String playerName) {
-        OfflinePlayer offlinePlayer = main.getServer().getOfflinePlayer(playerName);
-        UUID playerId = offlinePlayer.getUniqueId();
-        return ordersByPlayer.computeIfAbsent(playerId, k -> new ArrayList<>())
-                .stream()
+        UUID playerId = resolvePlayerId(playerName);
+        if (playerId == null) return new ArrayList<>();
+        return getPlayerOrders(playerId).stream()
                 .filter(order -> order.getStatus() != OrderStatus.CANCELLED)
                 .collect(Collectors.toList());
     }
 
+    /**
+     * Finds a player by name using only data that is already loaded. Unlike
+     * {@link Bukkit#getOfflinePlayer(String)} this never sends a web request.
+     *
+     * @return the UUID, or null if the player is unknown
+     */
+    public UUID resolvePlayerId(String playerName) {
+        Player online = Bukkit.getPlayerExact(playerName);
+        if (online != null) return online.getUniqueId();
+
+        for (List<Order> orders : ordersByPlayer.values()) {
+            for (Order order : orders) {
+                if (playerName.equalsIgnoreCase(order.getPlayerName())) return order.getPlayerId();
+            }
+        }
+
+        PlayerStatistics stats = main.getPlayerStatsManager().getStatisticsByName(playerName);
+        if (stats != null) return stats.getPlayerId();
+
+        OfflinePlayer cached = Bukkit.getOfflinePlayerIfCached(playerName);
+        return cached == null ? null : cached.getUniqueId();
+    }
+
+    public void updatePlayerName(UUID playerId, String playerName) {
+        for (Order order : getPlayerOrders(playerId)) {
+            order.setPlayerName(playerName);
+        }
+    }
+
     public List<Order> getOrdersByMaterial(String material) {
         return getAllOrders().stream()
-                .filter(o -> o.getMaterial().name().toUpperCase().contains(material.toUpperCase()))
+                .filter(o -> o.getMaterial().name().toUpperCase(Locale.ROOT).contains(material.toUpperCase(Locale.ROOT)))
                 .collect(Collectors.toList());
     }
 
     public void addOrderAdmin(Order order) {
-        getPlayerOrders(order.getPlayerId()).add(order);
+        if (order.isItemExact() && order.getItemData() == null) {
+            order.setItemData(encodeItem(order.getItem()));
+        }
+        ordersByPlayer.compute(order.getPlayerId(), (id, orders) -> {
+            List<Order> list = orders == null ? new CopyOnWriteArrayList<>() : orders;
+            list.add(order);
+            return list;
+        });
     }
 
     public int getPlayerOrderCount(UUID playerId) {
@@ -240,6 +392,12 @@ public class OrderManager {
     }
 
     public void addOrder(Order order) {
+        if (!createOrder(order)) {
+            usedIds.remove(order.getId());
+        }
+    }
+
+    private boolean createOrder(Order order) {
         double totalPrice = order.getPrice() * order.getAmount();
 
         if (order.isHighlight() && Settings.HIGHLIGHT_FEE > 0) {
@@ -248,23 +406,46 @@ public class OrderManager {
 
         OfflinePlayer offlinePlayer = main.getServer().getOfflinePlayer(order.getPlayerId());
         if (PlayerUtil.getPlayer(offlinePlayer) == null) {
-            return;
+            return false;
         }
 
         Player player = PlayerUtil.getPlayer(offlinePlayer);
 
+        // Last line of defence for every way of creating an order. NaN passes ordinary comparisons.
+        if (!Double.isFinite(totalPrice) || order.getPrice() <= 0) {
+            player.sendMessage(LanguageLoader.getMessage("invalid-price"));
+            NSound.error(player);
+            return false;
+        }
+
+        if (order.getAmount() <= 0) {
+            player.sendMessage(LanguageLoader.getMessage("invalid-quantity"));
+            NSound.error(player);
+            return false;
+        }
+
+        if (!isFillable(order.getItem())) {
+            player.sendMessage(LanguageLoader.getMessage("invalid-item").replace("%item%", order.getMaterial().name()));
+            NSound.error(player);
+            return false;
+        }
+
+        order.setStatus(OrderStatus.ACTIVE);
+
         if (PlayerUtil.isPlayerAdmin(player)) {
-            getPlayerOrders(order.getPlayerId()).add(order);
+            // Admins are not charged, so this order must never be refunded
+            order.setPaid(false);
+            addOrderAdmin(order);
+            saveOrder(order);
             player.sendMessage(LanguageLoader.getMessage("order-created")
                     .replace("%material%", order.getMaterial().name())
                     .replace("%amount%", String.valueOf(order.getAmount()))
                     .replace("%total_price%", String.format("%.2f", totalPrice))
                     .replace("%price%", String.valueOf(order.getPrice())));
-            order.setStatus(OrderStatus.ACTIVE);
             main.getPlayerStatsManager().getStatistics(order.getPlayerId()).addTotalOrders(1);
             main.getOrderLogger().logOrderCreated(order, totalPrice);
             NSound.success(player);
-            return;
+            return true;
         }
 
         int playerOrderLimit = PlayerUtil.getPlayerOrderLimit(player);
@@ -273,18 +454,29 @@ public class OrderManager {
             player.sendMessage(LanguageLoader.getMessage("order-limit-reached")
                     .replace("%limit%", String.valueOf(playerOrderLimit)));
             NSound.error(player);
-            return;
+            return false;
         }
 
-        if (main.getEconomy().getBalance(offlinePlayer) < totalPrice) {
+        if (!EconomyUtil.isAvailable()) {
+            player.sendMessage(LanguageLoader.getMessage("economy-unavailable"));
+            NSound.error(player);
+            return false;
+        }
+
+        if (!EconomyUtil.has(offlinePlayer, totalPrice)) {
             player.sendMessage(LanguageLoader.getMessage("not-enough-money"));
             NSound.error(player);
-            return;
+            return false;
         }
 
-        main.getEconomy().withdrawPlayer(offlinePlayer, totalPrice);
+        if (!EconomyUtil.withdraw(offlinePlayer, totalPrice)) {
+            player.sendMessage(LanguageLoader.getMessage("economy-error"));
+            NSound.error(player);
+            return false;
+        }
 
-        getPlayerOrders(order.getPlayerId()).add(order);
+        addOrderAdmin(order);
+        saveOrder(order);
         player.sendMessage(LanguageLoader.getMessage("order-created")
                 .replace("%material%", order.getMaterial().name())
                 .replace("%amount%", String.valueOf(order.getAmount()))
@@ -312,7 +504,6 @@ public class OrderManager {
             }
         }
 
-        order.setStatus(OrderStatus.ACTIVE);
         main.getPlayerStatsManager().getStatistics(order.getPlayerId()).addTotalOrders(1);
         main.getOrderLogger().logOrderCreated(order, totalPrice);
         NSound.success(player);
@@ -329,7 +520,7 @@ public class OrderManager {
                 embed.setDescription(embed.getDescription()
                         .replace("%player%", order.getPlayerName()));
                 embed.setTitle(embed.getTitle().replace("%material%", order.getMaterial().name()));
-                embed.setThumbnail("https://mc.nerothe.com/img/1.21.8/minecraft_" + order.getMaterial().name().toLowerCase() + ".png");
+                embed.setThumbnail("https://mc.nerothe.com/img/1.21.8/minecraft_" + order.getMaterial().name().toLowerCase(Locale.ROOT) + ".png");
                 embed.setAuthor(player.getName(), null, "https://api.mcheads.org/head/" + player.getName());
                 for (int i = 0; i < embed.getFields().size(); i++) {
                     DiscordWebhook.EmbedObject.Field field = embed.getFields().get(i);
@@ -355,6 +546,16 @@ public class OrderManager {
                 NLogger.error("An error occurred while sending order creation webhook: " + e.getMessage());
             }
         }
+        return true;
+    }
+
+    /**
+     * An enchanted book without a stored enchantment does not exist in survival, so nobody could deliver it.
+     */
+    private boolean isFillable(ItemStack item) {
+        return item.getType() != Material.ENCHANTED_BOOK
+                || !(item.getItemMeta() instanceof EnchantmentStorageMeta meta)
+                || meta.hasStoredEnchants();
     }
 
     private String formatEnchantmentsForWebhook(ItemStack item) {
@@ -412,12 +613,13 @@ public class OrderManager {
                 return;
             }
 
-            double refundAmount = (order.getAmount() - order.getDelivered()) * order.getPrice();
-            main.getEconomy().depositPlayer(offlinePlayer, refundAmount);
+            double refundAmount = getRefundAmount(order);
+            if (settle(order, OrderStatus.CANCELLED) == CloseResult.PAYMENT_FAILED) {
+                player.sendMessage(LanguageLoader.getMessage("economy-error"));
+                NSound.error(player);
+                return;
+            }
             main.getOrderLogger().logOrderCancelled(order, refundAmount);
-
-            order.setStatus(OrderStatus.CANCELLED);
-            removeOrder(order);
 
             if (player.isOnline()) {
                 player.sendMessage(LanguageLoader.getMessage("order-cancelled")
@@ -433,100 +635,124 @@ public class OrderManager {
 
     }
 
-    public boolean removeOrder(Order order) {
-        List<Order> playerOrders = ordersByPlayer.get(order.getPlayerId());
-        if (playerOrders == null) return false;
-
-        boolean removed = playerOrders.removeIf(o -> o.getId().equals(order.getId()));
-
-        if (playerOrders.isEmpty()) {
-            ordersByPlayer.remove(order.getPlayerId());
+    /**
+     * Closes an order on behalf of an admin: refunds the undelivered part and keeps the order if the owner
+     * still has items to collect.
+     */
+    public CloseResult closeOrder(Order order) {
+        if (!order.tryLock()) return CloseResult.BUSY;
+        try {
+            if (order.getStatus() != OrderStatus.ACTIVE) return CloseResult.NOT_ACTIVE;
+            return settle(order, OrderStatus.CANCELLED);
+        } finally {
+            order.unlock();
         }
+    }
+
+    /**
+     * What the owner gets back if the order is closed now.
+     */
+    private double getRefundAmount(Order order) {
+        return order.isPaid() ? Math.max(0, order.getRemaining()) * order.getPrice() : 0;
+    }
+
+    /**
+     * Refunds the undelivered part and closes the order. The caller must hold the order lock.
+     * If the refund fails nothing is changed.
+     */
+    private CloseResult settle(Order order, OrderStatus finalStatus) {
+        double refundAmount = getRefundAmount(order);
+        if (refundAmount > 0
+                && !EconomyUtil.deposit(main.getServer().getOfflinePlayer(order.getPlayerId()), refundAmount)) {
+            return CloseResult.PAYMENT_FAILED;
+        }
+
+        if (order.getCollected() < order.getDelivered()) {
+            order.setStatus(OrderStatus.COMPLETED);
+            saveOrder(order);
+            return CloseResult.KEPT_FOR_COLLECTION;
+        }
+
+        order.setStatus(finalStatus);
+        removeOrder(order);
+        return CloseResult.CLOSED;
+    }
+
+    /**
+     * Removes the order from memory right away and deletes its row in the background.
+     */
+    public boolean removeOrder(Order order) {
+        boolean[] removed = {false};
+        ordersByPlayer.computeIfPresent(order.getPlayerId(), (id, orders) -> {
+            removed[0] = orders.removeIf(o -> o.getId().equals(order.getId()));
+            return orders.isEmpty() ? null : orders;
+        });
+
+        pendingDeletes.add(order.getId());
+        main.getDatabaseManager().submit(() -> deleteFromDatabase(order.getId()));
+
+        return removed[0];
+    }
+
+    private void deleteFromDatabase(String orderId) {
+        if (main.getDatabaseManager().getDataSource() == null) return;
 
         try (Connection conn = main.getDatabaseManager().getDataSource().getConnection();
              PreparedStatement stmt = conn.prepareStatement("DELETE FROM orders WHERE order_id = ?")) {
 
-            stmt.setString(1, order.getId());
+            stmt.setString(1, orderId);
             stmt.executeUpdate();
 
-        } catch (SQLException e) {
-            NLogger.error("Failed to remove order from database: " + e.getMessage());
-            return false;
-        }
-
-        return removed;
-    }
-
-    private void updateOrderStatusInDatabase(Order order) {
-        String sql = "UPDATE orders SET status = ? WHERE order_id = ?";
-
-        try (Connection conn = main.getDatabaseManager().getDataSource().getConnection();
-             PreparedStatement stmt = conn.prepareStatement(sql)) {
-
-            stmt.setString(1, order.getStatus().name());
-            stmt.setString(2, order.getId());
-            stmt.executeUpdate();
+            pendingDeletes.remove(orderId);
+            usedIds.remove(orderId);
 
         } catch (SQLException e) {
-            NLogger.error("Failed to update order status in database: " + e.getMessage());
+            NLogger.error("Failed to remove order from database, will retry: " + e.getMessage());
         }
     }
 
+    /**
+     * @return a random ID that no other order uses. It is reserved until the order is removed.
+     */
     public String createRandomId() {
-        int length = 6;
-        final String chars = "0123456789";
-        ThreadLocalRandom rnd = ThreadLocalRandom.current();
-        StringBuilder sb = new StringBuilder(length);
-        for (int i = 0; i < length; i++) {
-            sb.append(chars.charAt(rnd.nextInt(chars.length())));
+        for (int attempt = 0; ; attempt++) {
+            // 6 digits, or 8 (the column size) once the short IDs are getting crowded
+            int bound = attempt < 20 ? 1_000_000 : 100_000_000;
+            String id = String.format(attempt < 20 ? "%06d" : "%08d", ThreadLocalRandom.current().nextInt(bound));
+            if (usedIds.add(id)) return id;
         }
-        return sb.toString();
     }
-
 
     public void cleanExpiredOrders() {
-        List<Order> expiredOrders = new ArrayList<>();
-
-        for (List<Order> orders : new ArrayList<>(ordersByPlayer.values())) {
-            for (Order order : new ArrayList<>(orders)) {
-                if (order.getStatus() != OrderStatus.ACTIVE) continue;
-
-                if (order.isExpired()) {
-                    expiredOrders.add(order);
+        for (List<Order> orders : ordersByPlayer.values()) {
+            for (Order order : orders) {
+                if (order.getStatus() == OrderStatus.ACTIVE && order.isExpired()) {
+                    expireOrder(order);
                 }
             }
         }
+    }
 
-        for (Order order : expiredOrders) {
-            order.setStatus(OrderStatus.COMPLETED);
+    private void expireOrder(Order order) {
+        // Someone is delivering or cancelling right now, the next run will pick it up
+        if (!order.tryLock()) return;
+        try {
+            if (order.getStatus() != OrderStatus.ACTIVE) return;
 
-            double refundAmount = Math.max(0, order.getAmount() - order.getDelivered()) * order.getPrice();
-            if (refundAmount > 0) {
-                OfflinePlayer player = main.getServer().getOfflinePlayer(order.getPlayerId());
-                main.getEconomy().depositPlayer(player, refundAmount);
+            double refundAmount = getRefundAmount(order);
+            CloseResult result = settle(order, OrderStatus.ARCHIVED);
+            if (result == CloseResult.PAYMENT_FAILED) {
+                NLogger.error("Could not refund expired order " + order.getId() + ", will retry.");
+                return;
             }
+
             main.getOrderLogger().logOrderExpired(order, refundAmount);
-
-            removeOrder(order);
-
-            order.setStatus(OrderStatus.ARCHIVED);
-            main.getOrderLogger().logOrderArchived(order);
-
-            updateOrderStatusInDatabase(order);
-        }
-
-        ordersByPlayer.values().removeIf(List::isEmpty);
-
-        /*try (Connection conn = main.getDatabaseManager().getDataSource().getConnection();
-             PreparedStatement stmt = conn.prepareStatement("DELETE FROM orders WHERE expires_at < ?")) {
-            stmt.setTimestamp(1, Timestamp.valueOf(now));
-            int deleted = stmt.executeUpdate();
-            if (deleted > 0) {
-                NLogger.info("Cleaned " + deleted + " expired orders");
+            if (result == CloseResult.CLOSED) {
+                main.getOrderLogger().logOrderArchived(order);
             }
-        } catch (SQLException e) {
-            NLogger.error("Failed to clean expired orders: " + e.getMessage());
-        }*/
+        } finally {
+            order.unlock();
+        }
     }
 
     public List<Order> getAllOrders() {
@@ -566,12 +792,10 @@ public class OrderManager {
     }
 
     public void startCleanupTask() {
-        main.getMorePaperLib().scheduling().asyncScheduler().runAtFixedRate(
-                this::cleanExpiredOrders,
-                Duration.ofMinutes(10),
-
-                Duration.ofMinutes(10)
-        );
+        // Not async: refunds use the economy and must not overlap with deliveries
+        long tenMinutes = 20L * 60 * 10;
+        main.getMorePaperLib().scheduling().globalRegionalScheduler().runAtFixedRate(
+                () -> cleanExpiredOrders(), tenMinutes, tenMinutes);
     }
 
     public void startAutoSaveTask() {
@@ -582,7 +806,10 @@ public class OrderManager {
         }
         
         main.getMorePaperLib().scheduling().asyncScheduler().runAtFixedRate(
-                this::saveOrders,
+                () -> {
+                    saveOrders();
+                    main.getPlayerStatsManager().saveStatistics();
+                },
                 Duration.ofMinutes(intervalMinutes),
                 Duration.ofMinutes(intervalMinutes)
         );

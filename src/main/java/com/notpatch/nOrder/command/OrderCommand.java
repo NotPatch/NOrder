@@ -7,15 +7,14 @@ import com.notpatch.nOrder.gui.MainOrderMenu;
 import com.notpatch.nOrder.gui.OrderDetailsMenu;
 import com.notpatch.nOrder.gui.OrderTakeMenu;
 import com.notpatch.nOrder.model.Order;
+import com.notpatch.nOrder.util.EconomyUtil;
 import com.notpatch.nOrder.util.PlayerUtil;
 import com.notpatch.nlib.effect.NSound;
 import com.notpatch.nlib.util.ColorUtil;
 import com.notpatch.nlib.util.NLogger;
 import io.papermc.paper.command.brigadier.BasicCommand;
 import io.papermc.paper.command.brigadier.CommandSourceStack;
-import org.bukkit.Bukkit;
 import org.bukkit.Material;
-import org.bukkit.OfflinePlayer;
 import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.Player;
@@ -26,6 +25,8 @@ import java.time.LocalDateTime;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
+import java.util.Locale;
+import java.util.UUID;
 import java.util.stream.Collectors;
 
 public class OrderCommand implements BasicCommand {
@@ -58,18 +59,16 @@ public class OrderCommand implements BasicCommand {
                     }
                 }
                 if (split[0].equalsIgnoreCase("player")) {
-                    OfflinePlayer targetPlayer = Bukkit.getOfflinePlayer(split[1]);
-                    List<Order> orders = NOrder.getInstance().getOrderManager().getPlayerOrders(targetPlayer.getUniqueId());
-                    if (orders != null) {
-                        new MainOrderMenu(orders).open(player);
-                        NSound.click(player);
-                        return;
-                    }
+                    UUID targetId = NOrder.getInstance().getOrderManager().resolvePlayerId(split[1]);
+                    List<Order> orders = targetId == null ? List.of() : NOrder.getInstance().getOrderManager().getPlayerOrders(targetId);
+                    new MainOrderMenu(1, orders, null, null, player).open(player);
+                    NSound.click(player);
+                    return;
                 }
                 if (split[0].equalsIgnoreCase("material")) {
                     List<Order> orders = NOrder.getInstance().getOrderManager().getOrdersByMaterial(split[1]);
                     if (orders != null) {
-                        new MainOrderMenu(orders).open(player);
+                        new MainOrderMenu(1, orders, null, null, player).open(player);
                         NSound.click(player);
                         return;
                     }
@@ -111,7 +110,7 @@ public class OrderCommand implements BasicCommand {
             return;
         }
 
-        String materialName = args[1].toUpperCase();
+        String materialName = args[1].toUpperCase(Locale.ROOT);
         String quantityStr = args[2];
         String priceStr = args[3];
 
@@ -152,7 +151,8 @@ public class OrderCommand implements BasicCommand {
         double pricePerItem;
         try {
             pricePerItem = Double.parseDouble(priceStr);
-            if (pricePerItem <= 0) {
+            // parseDouble accepts "NaN" and "Infinity"
+            if (!Double.isFinite(pricePerItem) || pricePerItem <= 0) {
                 player.sendMessage(ColorUtil.hexColor(LanguageLoader.getMessage("invalid-price")));
                 NSound.error(player);
                 return;
@@ -192,7 +192,13 @@ public class OrderCommand implements BasicCommand {
                 return;
             }
             
-            if (NOrder.getInstance().getEconomy().getBalance(player) < totalPrice) {
+            if (!EconomyUtil.isAvailable()) {
+                player.sendMessage(ColorUtil.hexColor(LanguageLoader.getMessage("economy-unavailable")));
+                NSound.error(player);
+                return;
+            }
+
+            if (!EconomyUtil.has(player, totalPrice)) {
                 player.sendMessage(ColorUtil.hexColor(LanguageLoader.getMessage("not-enough-money")));
                 NSound.error(player);
                 return;
@@ -222,13 +228,13 @@ public class OrderCommand implements BasicCommand {
             List<String> suggestions = List.of("create", "id:", "player:", "item:");
             return suggestions;
         } else if (args.length == 1) {
-            String input = args[0].toLowerCase();
+            String input = args[0].toLowerCase(Locale.ROOT);
             List<String> suggestions = List.of("create", "id:", "player:", "item:");
             return suggestions.stream()
-                    .filter(suggestion -> suggestion.toLowerCase().startsWith(input))
+                    .filter(suggestion -> suggestion.toLowerCase(Locale.ROOT).startsWith(input))
                     .collect(Collectors.toList());
         } else if (args.length == 2 && args[0].equalsIgnoreCase("create")) {
-            String input = args[1].toUpperCase();
+            String input = args[1].toUpperCase(Locale.ROOT);
             return Settings.availableItems.stream()
                     .map(Material::name)
                     .filter(name -> name.startsWith(input))

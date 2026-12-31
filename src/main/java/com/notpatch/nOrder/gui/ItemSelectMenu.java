@@ -4,6 +4,7 @@ import com.notpatch.nOrder.LanguageLoader;
 import com.notpatch.nOrder.NOrder;
 import com.notpatch.nOrder.Settings;
 import com.notpatch.nOrder.util.ItemStackHelper;
+import com.notpatch.nOrder.util.PlayerUtil;
 import com.notpatch.nlib.effect.NSound;
 import com.notpatch.nlib.fastinv.FastInv;
 import com.notpatch.nlib.util.ColorUtil;
@@ -19,6 +20,7 @@ import org.bukkit.inventory.ItemStack;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Locale;
 import java.util.stream.Collectors;
 
 public class ItemSelectMenu extends FastInv {
@@ -196,7 +198,7 @@ public class ItemSelectMenu extends FastInv {
 
     private String formatMaterialName(Material material) {
         return Arrays.stream(material.name().split("_"))
-                .map(s -> s.substring(0, 1).toUpperCase() + s.substring(1).toLowerCase())
+                .map(s -> s.substring(0, 1).toUpperCase(Locale.ROOT) + s.substring(1).toLowerCase(Locale.ROOT))
                 .collect(Collectors.joining(" "));
     }
 
@@ -213,7 +215,7 @@ public class ItemSelectMenu extends FastInv {
                 player.sendMessage(LanguageLoader.getMessage("enter-item"));
                 main.getChatInputManager().setAwaitingInput(player, input -> {
                     searchQuery = input;
-                    main.getMorePaperLib().scheduling().globalRegionalScheduler().run(() -> {
+                    PlayerUtil.run(player, () -> {
                         updateItems();
                         this.open(player);
                     });
@@ -240,8 +242,8 @@ public class ItemSelectMenu extends FastInv {
             return availableItems;
         }
         return availableItems.stream()
-                .filter(m -> formatMaterialName(m).toLowerCase()
-                        .contains(searchQuery.toLowerCase()))
+                .filter(m -> formatMaterialName(m).toLowerCase(Locale.ROOT)
+                        .contains(searchQuery.toLowerCase(Locale.ROOT)))
                 .collect(Collectors.toList());
     }
 
@@ -255,8 +257,8 @@ public class ItemSelectMenu extends FastInv {
                     String displayName = ItemStackHelper.getItemDisplayName(item);
                     String customId = main.getCustomItemManager().getCustomItemId(item);
 
-                    return displayName.toLowerCase().contains(searchQuery.toLowerCase()) ||
-                            (customId != null && customId.toLowerCase().contains(searchQuery.toLowerCase()));
+                    return displayName.toLowerCase(Locale.ROOT).contains(searchQuery.toLowerCase(Locale.ROOT)) ||
+                            (customId != null && customId.toLowerCase(Locale.ROOT).contains(searchQuery.toLowerCase(Locale.ROOT)));
                 })
                 .collect(Collectors.toList());
     }

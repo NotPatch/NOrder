@@ -8,7 +8,7 @@ import java.util.UUID;
 public class PlayerStatistics {
 
     private final UUID playerId;
-    private final String playerName;
+    private volatile String playerName;
     private int deliveredItems;
     private int collectedItems;
 
@@ -16,19 +16,24 @@ public class PlayerStatistics {
 
     private double totalEarnings;
 
-    public void addDeliveredItems(int amount) {
+    public PlayerStatistics(UUID playerId, String playerName) {
+        this.playerId = playerId;
+        this.playerName = playerName;
+    }
+
+    public synchronized void addDeliveredItems(int amount) {
         this.deliveredItems += amount;
     }
 
-    public void addCollectedItems(int amount) {
+    public synchronized void addCollectedItems(int amount) {
         this.collectedItems += amount;
     }
 
-    public void addTotalOrders(int amount) {
+    public synchronized void addTotalOrders(int amount) {
         this.totalOrders += amount;
     }
 
-    public void addTotalEarnings(double amount) {
+    public synchronized void addTotalEarnings(double amount) {
         this.totalEarnings += amount;
     }
 

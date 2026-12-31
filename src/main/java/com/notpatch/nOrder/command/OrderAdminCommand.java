@@ -3,6 +3,7 @@ package com.notpatch.nOrder.command;
 import com.notpatch.nOrder.LanguageLoader;
 import com.notpatch.nOrder.NOrder;
 import com.notpatch.nOrder.Settings;
+import com.notpatch.nOrder.manager.OrderManager;
 import com.notpatch.nOrder.model.Order;
 import com.notpatch.nOrder.model.OrderStatus;
 import com.notpatch.nOrder.util.NumberFormatter;
@@ -16,7 +17,6 @@ import net.kyori.adventure.text.event.ClickEvent;
 import net.kyori.adventure.text.event.HoverEvent;
 import net.kyori.adventure.text.format.NamedTextColor;
 import org.bukkit.Bukkit;
-import org.bukkit.OfflinePlayer;
 import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.Player;
@@ -26,7 +26,7 @@ import java.time.format.DateTimeFormatter;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
-import java.util.UUID;
+import java.util.Locale;
 import java.util.stream.Collectors;
 
 public class OrderAdminCommand implements BasicCommand {
@@ -44,7 +44,7 @@ public class OrderAdminCommand implements BasicCommand {
             return;
         }
 
-        String subCommand = args[0].toLowerCase();
+        String subCommand = args[0].toLowerCase(Locale.ROOT);
 
         switch (subCommand) {
             case "reload" -> {
@@ -131,11 +131,23 @@ public class OrderAdminCommand implements BasicCommand {
         Order order = NOrder.getInstance().getOrderManager().getOrderById(orderId);
         if (order != null) {
             String adminName = entity instanceof Player player ? player.getName() : "Console";
-            NOrder.getInstance().getOrderLogger().logAdminAction(adminName, "DELETE", order);
-            NOrder.getInstance().getOrderManager().removeOrder(order);
-            sender.sendMessage(LanguageLoader.getMessage("order-deleted").replace("%id%", orderId));
+            OrderManager.CloseResult result = NOrder.getInstance().getOrderManager().closeOrder(order);
+            boolean closed = result == OrderManager.CloseResult.CLOSED || result == OrderManager.CloseResult.KEPT_FOR_COLLECTION;
+            if (closed) {
+                NOrder.getInstance().getOrderLogger().logAdminAction(adminName, "DELETE", order);
+            }
+
+            String messageKey = switch (result) {
+                case CLOSED -> "order-deleted";
+                case KEPT_FOR_COLLECTION -> "order-closed-uncollected";
+                case BUSY -> "order-processing";
+                case NOT_ACTIVE -> "order-not-active";
+                case PAYMENT_FAILED -> "economy-error";
+            };
+            sender.sendMessage(LanguageLoader.getMessage(messageKey).replace("%id%", orderId));
             if (entity instanceof Player player) {
-                NSound.success(player);
+                if (closed) NSound.success(player);
+                else NSound.error(player);
             }
         } else {
             sender.sendMessage(LanguageLoader.getMessage("order-not-found").replace("%id%", orderId));
@@ -147,10 +159,7 @@ public class OrderAdminCommand implements BasicCommand {
 
 
     private void handlePlayerCommand(CommandSender sender, Entity entity, String playerName, int limit) {
-        OfflinePlayer offlinePlayer = Bukkit.getOfflinePlayer(playerName);
-        UUID playerId = offlinePlayer.getUniqueId();
-
-        List<Order> playerOrders = NOrder.getInstance().getOrderManager().getPlayerOrdersIncludingCompleted(playerId);
+        List<Order> playerOrders = NOrder.getInstance().getOrderManager().getPlayerOrdersIncludingCompleted(playerName);
 
         if (playerOrders.isEmpty()) {
             sender.sendMessage(LanguageLoader.getMessage("player-no-orders").replace("%player%", playerName));
@@ -191,27 +200,27 @@ public class OrderAdminCommand implements BasicCommand {
         if (args.length == 0) {
             return suggestions;
         } else if (args.length == 1) {
-            String input = args[0].toLowerCase();
+            String input = args[0].toLowerCase(Locale.ROOT);
             return suggestions.stream()
-                    .filter(suggestion -> suggestion.toLowerCase().startsWith(input))
+                    .filter(suggestion -> suggestion.toLowerCase(Locale.ROOT).startsWith(input))
                     .collect(Collectors.toList());
         } else if (args.length == 2) {
-            String subCommand = args[0].toLowerCase();
-            String input = args[1].toLowerCase();
+            String subCommand = args[0].toLowerCase(Locale.ROOT);
+            String input = args[1].toLowerCase(Locale.ROOT);
 
             return switch (subCommand) {
                 case "info", "delete" -> NOrder.getInstance().getOrderManager().getAllOrders().stream()
                         .map(Order::getId)
-                        .filter(id -> id.toLowerCase().startsWith(input))
+                        .filter(id -> id.toLowerCase(Locale.ROOT).startsWith(input))
                         .collect(Collectors.toList());
                 case "player" -> Bukkit.getOnlinePlayers().stream()
                         .map(Player::getName)
-                        .filter(name -> name.toLowerCase().startsWith(input))
+                        .filter(name -> name.toLowerCase(Locale.ROOT).startsWith(input))
                         .collect(Collectors.toList());
                 default -> Collections.emptyList();
             };
         } else if (args.length == 3) {
-            String subCommand = args[0].toLowerCase();
+            String subCommand = args[0].toLowerCase(Locale.ROOT);
 
             if (subCommand.equals("player")) {
                 return List.of("10", "20", "50", "100");

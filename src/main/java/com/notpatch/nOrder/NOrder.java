@@ -4,6 +4,7 @@ import com.notpatch.nOrder.command.OrderAdminCommand;
 import com.notpatch.nOrder.command.OrderCommand;
 import com.notpatch.nOrder.database.DatabaseManager;
 import com.notpatch.nOrder.gui.NewOrderMenu;
+import com.notpatch.nOrder.gui.OrderDetailsMenu;
 import com.notpatch.nOrder.hook.LuckPermsHook;
 import com.notpatch.nOrder.hook.Metrics;
 import com.notpatch.nOrder.hook.PlaceholderHook;
@@ -12,9 +13,12 @@ import com.notpatch.nOrder.listener.PlayerJoinListener;
 import com.notpatch.nOrder.manager.*;
 import com.notpatch.nlib.NLib;
 import com.notpatch.nlib.compatibility.NCompatibility;
+import com.notpatch.nlib.fastinv.FastInv;
 import com.notpatch.nlib.libs.morepaperlib.MorePaperLib;
 import lombok.Getter;
 import net.milkbowl.vault.economy.Economy;
+import org.bukkit.entity.Player;
+import org.bukkit.inventory.InventoryHolder;
 import org.bukkit.plugin.RegisteredServiceProvider;
 import org.bukkit.plugin.java.JavaPlugin;
 
@@ -35,7 +39,6 @@ public final class NOrder extends JavaPlugin {
     @Getter
     private ConfigurationManager configurationManager;
 
-    @Getter
     private Economy economy;
 
     @Getter
@@ -77,7 +80,7 @@ public final class NOrder extends JavaPlugin {
         NCompatibility compatibility = new NCompatibility();
         compatibility.
                 checkBukkit("Paper", "Purpur", "Leaf", "Folia")
-                .checkVersion("1.21.4", "0.26.2")
+                .checkVersion("1.21.4", "26.4")
                 .checkPlugin("PlaceholderAPI", false)
                 .onSuccess(() -> {
                     new PlaceholderHook(this).register();
@@ -128,7 +131,10 @@ public final class NOrder extends JavaPlugin {
         webhookManager.loadWebhooks();
 
         compatibility.validate();
-
+        if (!isEnabled()) {
+            // A required check failed and the plugin was disabled
+            return;
+        }
 
         customItemManager = new CustomItemManager();
 
@@ -157,12 +163,44 @@ public final class NOrder extends JavaPlugin {
 
     @Override
     public void onDisable() {
+        closeOpenMenus();
+        // disconnect() below waits until these saves are written
         if (orderManager != null) orderManager.saveOrders();
         if (playerStatsManager != null) playerStatsManager.saveStatistics();
         if (databaseManager != null) databaseManager.disconnect();
         if (configurationManager != null) configurationManager.saveConfigurations();
         if (morePaperLib != null) morePaperLib.scheduling().cancelGlobalTasks();
         if (metrics != null) metrics.shutdown();
+    }
+
+    /**
+     * The server skips a plugin's own event handlers while it is being disabled, so closing the menus is not
+     * enough: items waiting in a delivery menu have to be handed back here.
+     */
+    private void closeOpenMenus() {
+        for (Player player : getServer().getOnlinePlayers()) {
+            try {
+                InventoryHolder holder = player.getOpenInventory().getTopInventory().getHolder();
+                if (!(holder instanceof FastInv)) continue;
+                if (holder instanceof OrderDetailsMenu menu) menu.returnItems(player);
+                player.closeInventory();
+            } catch (RuntimeException e) {
+                getLogger().warning("Could not close the open menu of " + player.getName() + ": " + e);
+            }
+        }
+    }
+
+    /**
+     * Looked up again while missing, because the economy plugin may be enabled after NOrder.
+     *
+     * @return the economy, or null if none is registered
+     */
+    public Economy getEconomy() {
+        if (economy == null) {
+            RegisteredServiceProvider<Economy> rsp = getServer().getServicesManager().getRegistration(Economy.class);
+            if (rsp != null) economy = rsp.getProvider();
+        }
+        return economy;
     }
 
 }

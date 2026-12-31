@@ -5,7 +5,10 @@ import com.notpatch.nOrder.Settings;
 import com.notpatch.nOrder.hook.LuckPermsHook;
 import org.bukkit.OfflinePlayer;
 import org.bukkit.entity.Player;
+import org.bukkit.inventory.ItemStack;
 import org.bukkit.permissions.PermissionAttachmentInfo;
+
+import java.util.Locale;
 
 public class PlayerUtil {
 
@@ -14,6 +17,32 @@ public class PlayerUtil {
             if (player.isOnline()) return player;
         }
         return null;
+    }
+
+    /**
+     * Runs a task on the thread that owns the player (the main thread on Paper, the region thread on Folia).
+     * The task is dropped if the player leaves first.
+     */
+    public static void run(Player player, Runnable task) {
+        NOrder.getInstance().getMorePaperLib().scheduling().entitySpecificScheduler(player)
+                .run(() -> runIfOnline(player, task), null);
+    }
+
+    public static void runDelayed(Player player, Runnable task, long delayTicks) {
+        NOrder.getInstance().getMorePaperLib().scheduling().entitySpecificScheduler(player)
+                .runDelayed(() -> runIfOnline(player, task), null, delayTicks);
+    }
+
+    private static void runIfOnline(Player player, Runnable task) {
+        if (player.isOnline()) task.run();
+    }
+
+    /**
+     * Gives an item to the player and drops whatever does not fit.
+     */
+    public static void giveOrDrop(Player player, ItemStack item) {
+        player.getInventory().addItem(item).values().forEach(leftover ->
+                player.getWorld().dropItemNaturally(player.getLocation(), leftover));
     }
 
     public static int getPlayerOrderLimit(Player player) {
@@ -62,13 +91,13 @@ public class PlayerUtil {
      * @return The highest value found
      */
     private static int findHighestBukkitPermission(Player player, String permissionPrefix, int defaultValue) {
-        final String prefix = (permissionPrefix + ".").toLowerCase();
+        final String prefix = (permissionPrefix + ".").toLowerCase(Locale.ROOT);
         int highest = defaultValue;
 
         for (PermissionAttachmentInfo info : player.getEffectivePermissions()) {
             if (!info.getValue()) continue;
 
-            String permission = info.getPermission().toLowerCase();
+            String permission = info.getPermission().toLowerCase(Locale.ROOT);
             if (permission.startsWith(prefix)) {
                 String numberPart = permission.substring(prefix.length());
                 try {

@@ -44,6 +44,15 @@ public class Settings {
     public static boolean DEBUG;
     public static List<Material> availableItems = new ArrayList<>();
 
+    /**
+     * Items that always carry extra data in survival (potion type, map ID, ...). An order only stores the
+     * plain material for them, so no real item would ever match.
+     */
+    private static final Set<Material> UNFILLABLE_ITEMS = EnumSet.of(
+            Material.POTION, Material.SPLASH_POTION, Material.LINGERING_POTION, Material.TIPPED_ARROW,
+            Material.SUSPICIOUS_STEW, Material.FILLED_MAP, Material.WRITTEN_BOOK, Material.GOAT_HORN,
+            Material.FIREWORK_STAR);
+
     public static int PROGRESS_BAR_LENGTH;
     public static char PROGRESS_BAR_COMPLETE_CHAR;
     public static char PROGRESS_BAR_INCOMPLETE_CHAR;
@@ -129,7 +138,7 @@ public class Settings {
         NOrder.getInstance().getMorePaperLib().scheduling().asyncScheduler().run(() -> {
             List<Material> items = Arrays.stream(Material.values())
                     .filter(m -> !m.isAir() && m.isItem() && !m.isLegacy())
-                    .filter(m -> !blacklist.contains(m))
+                    .filter(m -> !blacklist.contains(m) && !UNFILLABLE_ITEMS.contains(m))
                     .collect(Collectors.toList());
 
             NOrder.getInstance().getMorePaperLib().scheduling().globalRegionalScheduler().run(() -> availableItems = items);

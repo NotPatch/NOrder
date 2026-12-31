@@ -16,6 +16,7 @@ import org.bukkit.inventory.meta.ItemMeta;
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.Locale;
 
 public class StringUtil {
 
@@ -61,7 +62,7 @@ public class StringUtil {
     }
 
     public static String formatMaterialName(Material material) {
-        String materialName = material.name().toLowerCase().replace('_', ' ');
+        String materialName = material.name().toLowerCase(Locale.ROOT).replace('_', ' ');
         StringBuilder builder = new StringBuilder();
         for (String parts : materialName.split(" ")) {
             if (parts.isEmpty()) continue;

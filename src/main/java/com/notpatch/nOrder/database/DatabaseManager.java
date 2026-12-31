@@ -12,12 +12,13 @@ import java.sql.*;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.TimeUnit;
 
 public class DatabaseManager {
 
     @Getter
     private HikariDataSource dataSource;
-    @Getter
     private final ExecutorService executor;
     private final NOrder main;
     private final Configuration configuration;
@@ -28,7 +29,7 @@ public class DatabaseManager {
     public DatabaseManager(NOrder main) {
         this.main = main;
         this.configuration = main.getConfig();
-        this.executor = Executors.newFixedThreadPool(3);
+        this.executor = Executors.newSingleThreadExecutor();
     }
 
     public void connect() {
@@ -142,11 +143,38 @@ public class DatabaseManager {
         }
     }
 
+    /**
+     * Queues database work. Tasks run one at a time, in the order they were submitted, so an older save
+     * can never overwrite a newer one or bring back a deleted order.
+     */
+    public void submit(Runnable task) {
+        try {
+            executor.execute(() -> {
+                try {
+                    task.run();
+                } catch (Exception e) {
+                    NLogger.error("Database task failed: " + e);
+                }
+            });
+        } catch (RejectedExecutionException e) {
+            NLogger.error("Database is already closed, a change could not be saved.");
+        }
+    }
+
     public void disconnect() {
+        // Let queued saves finish before the connection goes away
+        executor.shutdown();
+        try {
+            if (!executor.awaitTermination(30, TimeUnit.SECONDS)) {
+                NLogger.error("Timed out while waiting for database saves to finish!");
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+
         if (dataSource != null && !dataSource.isClosed()) {
             dataSource.close();
         }
-        executor.shutdown();
     }
 
     public void createTables() {
@@ -157,6 +185,8 @@ public class DatabaseManager {
                     player_name VARCHAR(16) NOT NULL,
                     material VARCHAR(50) NOT NULL,
                     custom_item_id VARCHAR(100) DEFAULT NULL,
+                    item_data TEXT DEFAULT NULL,
+                    paid BOOLEAN DEFAULT 1,
                     enchantments TEXT DEFAULT NULL,
                     amount INT NOT NULL,
                     price DOUBLE NOT NULL,
@@ -167,8 +197,10 @@ public class DatabaseManager {
                     highlight BOOLEAN DEFAULT FALSE,
                     status VARCHAR(20) DEFAULT 'ACTIVE',
                     INDEX idx_expires_at (expires_at)
-                );
-                
+                )
+                """;
+
+        String createStatsTable = """
                 CREATE TABLE IF NOT EXISTS player_stats (
                     player_id VARCHAR(36) NOT NULL PRIMARY KEY,
                     player_name VARCHAR(16) NOT NULL,
@@ -186,6 +218,8 @@ public class DatabaseManager {
                     player_name VARCHAR(16) NOT NULL,
                     material VARCHAR(50) NOT NULL,
                     custom_item_id VARCHAR(100) DEFAULT NULL,
+                    item_data TEXT DEFAULT NULL,
+                    paid BOOLEAN DEFAULT 1,
                     enchantments TEXT DEFAULT NULL,
                     amount INT NOT NULL,
                     price DOUBLE NOT NULL,
@@ -195,15 +229,6 @@ public class DatabaseManager {
                     expires_at TIMESTAMP NOT NULL,
                     highlight BOOLEAN DEFAULT FALSE,
                     status VARCHAR(20) DEFAULT 'ACTIVE'
-                );
-                
-                CREATE TABLE IF NOT EXISTS player_stats (
-                    player_id VARCHAR(36) NOT NULL PRIMARY KEY,
-                    player_name VARCHAR(16) NOT NULL,
-                    delivered_items INT DEFAULT 0,
-                    collected_items INT DEFAULT 0,
-                    total_orders INT DEFAULT 0,
-                    total_earnings DOUBLE DEFAULT 0.0
                 )
                 """;
 
@@ -211,7 +236,9 @@ public class DatabaseManager {
              Statement stmt = conn.createStatement()) {
 
             String createOrderTable = usingSQLite ? createOrderTableSQLite : createOrderTableMySQL;
+            // One statement per call: MySQL rejects several statements in a single call
             stmt.executeUpdate(createOrderTable);
+            stmt.executeUpdate(createStatsTable);
 
             if (usingSQLite) {
                 try {
@@ -236,6 +263,8 @@ public class DatabaseManager {
             if (!columnExists(conn, "orders", "custom_item_id")) {
                 addCustomItemIdColumn(conn);
             }
+            addColumnIfMissing(conn, "item_data", "TEXT DEFAULT NULL");
+            addColumnIfMissing(conn, "paid", "BOOLEAN DEFAULT 1");
         } catch (Exception e) {
             NLogger.error("Failed to run migrations: " + e.getMessage());
         }
@@ -245,7 +274,7 @@ public class DatabaseManager {
         String sql = "UPDATE orders SET player_name = ? WHERE player_id = ?";
         String sqlStats = "UPDATE player_stats SET player_name = ? WHERE player_id = ?";
 
-        executor.submit(() -> {
+        submit(() -> {
             try (Connection conn = dataSource.getConnection()) {
                 try (PreparedStatement stmt = conn.prepareStatement(sql)) {
                     stmt.setString(1, newName);
@@ -293,6 +322,13 @@ public class DatabaseManager {
         return false;
     }
 
+
+    private void addColumnIfMissing(Connection conn, String column, String definition) throws SQLException {
+        if (columnExists(conn, "orders", column)) return;
+        try (Statement stmt = conn.createStatement()) {
+            stmt.executeUpdate("ALTER TABLE orders ADD COLUMN " + column + " " + definition);
+        }
+    }
 
     private void addCustomItemIdColumn(Connection conn) {
         try {
